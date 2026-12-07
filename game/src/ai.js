@@ -9,8 +9,15 @@ import { steerPlayer, kickBall, dist, clamp } from './physics.js';
 import { shapeTarget, nearestPlayer, bestPassTarget } from './tactics.js';
 
 // Who last touched the ball owns possession (0 = home, 1 = away, -1 = loose).
+// FIX (fixer 7 Des 2026): the radius was 34px while a player only
+// controls the ball inside the 26px dribble distance — so a player at
+// 27-34px "owned" the ball on paper without touching it, possession
+// flipped to "my team has it", and the AI went to support positions
+// instead of chasing; the ball sat untouched in a corner for whole
+// halves. The radius now matches the dribble distance, so possession
+// only counts when someone can actually control the ball.
 export function ballOwner(ball, players) {
-  let best = null; let bd = 34;
+  let best = null; let bd = 26;
   for (const p of players) {
     const d = dist(p.x, p.y, ball.x, ball.y);
     if (d < bd) { bd = d; best = p; }
@@ -41,23 +48,64 @@ export function aiTick(p, G, dt) {
   const top = PHYSICS.playerMax * diff.aiSpeed * tired;
 
   // --- Keeper: hold the line, shuffle with the ball, dive at fast shots.
+  // FIX (fixer 7 Des 2026): the old dive chased a constant-velocity
+  // prediction that overshot past the goal line, reacted late (only
+  // inside 340px) and smothered only inside 24px with z < 0.5 — so
+  // corner-aimed shots from 200-330px scored at will (8-15 goals a
+  // match in AI-vs-AI sims). The keeper now predicts the ball's goal-line
+  // crossing with friction-aware math, dives earlier and faster, and
+  // smothers a wider, higher ball.
   if (slot.role === 'GK') {
-    const incoming = ballSpeed > 420 && ((p.team === 0 && ball.vx < -80) || (p.team === 1 && ball.vx > 80));
+    const goalX = myGoal.x;
+    const goalCy = PITCH.y + PITCH.h / 2;
+    const towardGoal = p.team === 0 ? ball.vx < -80 : ball.vx > 80;
+    // Friction-aware time for the ball to reach the goal line, and where
+    // it crosses: v(t) = v0 * e^(-0.62 t), so the distance covered in t is
+    // (v0/0.62) * (1 - e^(-0.62 t)). Invert for t, then y(t).
+    let crossT = Infinity; let crossY = goalCy;
+    if (towardGoal && ballSpeed > 300) {
+      const vx0 = Math.abs(ball.vx);
+      const dx = Math.abs(goalX - ball.x);
+      const reach = 0.62 * dx / vx0;
+      if (reach < 0.98) {
+        crossT = -Math.log(1 - reach) / 0.62;
+        const k = 1 - Math.exp(-0.62 * crossT);
+        crossY = ball.y + (ball.vy / 0.62) * k;
+      }
+    }
+    const incoming = crossT < 0.9 && Math.abs(crossY - goalCy) < GOAL_HALF + 30;
     const guardX = myGoal.x + (p.team === 0 ? 26 : -26);
-    const guardY = clamp(ball.y, PITCH.y + PITCH.h / 2 - GOAL_HALF + 14, PITCH.y + PITCH.h / 2 + GOAL_HALF - 14);
-    if (incoming && dBall < 340) {
-      // Dive: sprint at the ball's near-future position.
-      const t = clamp(dBall / Math.max(ballSpeed, 1), 0, 0.5);
-      steerPlayer(p, ball.x + ball.vx * t, ball.y + ball.vy * t, top * 1.35, dt);
+    const guardY = clamp(ball.y, goalCy - GOAL_HALF + 14, goalCy + GOAL_HALF - 14);
+    // Reaction delay: a keeper needs a beat to read a shot before diving.
+    p.diveT = incoming ? (p.diveT || 0) + dt : 0;
+    if (incoming && p.diveT > 0.06) {
+      // Dive at the crossing point with a lunge: velocity is set directly
+      // instead of accelerating up (1500px/s^2 would eat most of the
+      // ball's ~0.3s flight). A keeper that has to accelerate cannot cover
+      // a far corner in time; a lunging one can — but only barely, so
+      // close-range, full-power shots still beat it.
+      const ty = clamp(crossY, goalCy - GOAL_HALF - 10, goalCy + GOAL_HALF + 10);
+      const dx = guardX - p.x; const dy = ty - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 8) {
+        const spd = top * 1.5;
+        p.vx = (dx / d) * spd; p.vy = (dy / d) * spd;
+        p.faceX = dx / d; p.faceY = dy / d;
+      } else { p.vx *= 0.8; p.vy *= 0.8; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
     } else {
       steerPlayer(p, guardX, guardY, top * 0.7, dt);
     }
-    if (dBall < 24 && ball.z < 0.5) {
-      // Smother it: clear upfield.
+    if (dBall < 24 && ball.z < 1.2) {
+      // Smother it: clear upfield AND wide, hard, so the ball leaves the
+      // goalmouth instead of dropping at the feet of the camped attackers
+      // (the old soft central clear caused a shoot-save-clear-shoot
+      // pinball loop with hundreds of shots a match).
       const dir = p.team === 0 ? 1 : -1;
-      kickBall(ball, dir, (Math.random() - 0.5) * 0.8, 460, 0.8);
+      const wide = ball.y < PITCH.y + PITCH.h / 2 ? -0.9 : 0.9;
+      kickBall(ball, dir, wide, 640, 0.8);
       ball.lastTouch = p.team;
-      G.stats.saves[p.team]++;
+      if (incoming || ballSpeed > 300) G.stats.saves[p.team]++;
     }
     return;
   }
@@ -71,7 +119,14 @@ export function aiTick(p, G, dt) {
   if (p === chaser && (!myBall || loose)) {
     const sprint = dBall > 90 && p.stamina > 30;
     if (sprint) p.stamina = Math.max(0, p.stamina - 26 * dt);
-    steerPlayer(p, ball.x, ball.y, top * (sprint ? PHYSICS.sprintMult : 1), dt);
+    // FIX (fixer 7 Des 2026): a chaser arriving at ~230px/s overshoots a
+    // stationary ball and orbits it at 25-30px forever, just outside the
+    // 22px win radius — whole halves froze with the ball glued to a
+    // stationary player's feet. When close to a slow ball, creep in at
+    // half speed so the tackle actually lands; a fast-moving ball is
+    // still chased at full speed (no braking in open pursuit).
+    const closeIn = dBall < 45 && ballSpeed < 150;
+    steerPlayer(p, ball.x, ball.y, closeIn ? top * 0.45 : top * (sprint ? PHYSICS.sprintMult : 1), dt);
     if (dBall < 22 && ball.z < 0.5) {
       // Win it, then turn upfield at once.
       ball.lastTouch = p.team;
@@ -86,13 +141,23 @@ export function aiTick(p, G, dt) {
   if (myBall) {
     const dGoal = dist(ball.x, ball.y, atkGoal.x, atkGoal.y);
     const iHaveIt = dBall < 30;
-    if (iHaveIt && dGoal < 330 && Math.random() < diff.aiShoot * dt * 2.2) {
-      // Shoot at a corner of the goal.
-      const aimY = atkGoal.y + (Math.random() < 0.5 ? -1 : 1) * (GOAL_HALF - 16);
-      const power = 620 + (1 - dGoal / 500) * 220;
+    // FIX (fixer 7 Des 2026): the old shooter fired from up to 330px at
+    // ~1.65 shots/second per carrier, always exactly at a corner
+    // (GOAL_HALF-16), so ~25% of 24-70 shots a match went in. Now the AI
+    // shoots only from inside 250px, decides about half as often, only
+    // off a settled dribble (no snap shots at loose bouncing balls), and
+    // misses the corner by a distance-growing spread — so a share of shots
+    // fly wide for a goal-kick instead of always testing the keeper.
+    if (iHaveIt && dGoal < 280 && ballSpeed < 320 && Math.random() < diff.aiShoot * dt * 1.1) {
+      // Shoot at a corner of the goal, with a spread that grows with range.
+      const spread = 10 + dGoal * 0.12;
+      const aimY = atkGoal.y + (Math.random() < 0.5 ? -1 : 1) * (GOAL_HALF - 16)
+        + (Math.random() - 0.5) * 2 * spread;
+      const power = 580 + (1 - dGoal / 500) * 200;
       kickBall(ball, atkGoal.x - ball.x, aimY - ball.y, power, PHYSICS.shootLift * (0.7 + Math.random() * 0.7));
       ball.lastTouch = p.team;
       G.stats.shots[p.team]++;
+      if (Math.abs(aimY - atkGoal.y) < GOAL_HALF) G.stats.onTarget[p.team]++;
       if (G.audio) G.audio.kick(1);
       p.stamina = Math.max(0, p.stamina - 6);
       return;

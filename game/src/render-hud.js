@@ -22,15 +22,19 @@ function text(ctx, s, x, y, font, color, align = 'center') {
 }
 
 // ---- Scoreboard (top centre, always during a match) ----
+// FIX (fixer 7 Des 2026): score and clock used to share the exact same
+// centre slot and paint over each other. Every element now has its own
+// slot inside a wider panel: FOX left, score centre-left, clock+half
+// centre-right, SHK right — nothing overlaps at 1280x720.
 export function drawScoreboard(ctx, G) {
-  const w = 460; const x = CANVAS_W / 2 - w / 2; const y = 58;
+  const w = 560; const x = CANVAS_W / 2 - w / 2; const y = 58;
   panel(ctx, x, y, w, 40);
   const home = G.homeTeam; const away = G.awayTeam;
-  text(ctx, home.short, x + 66, y + 20, 'bold 19px system-ui, sans-serif', home.color);
-  text(ctx, `${G.score[0]}  :  ${G.score[1]}`, CANVAS_W / 2, y + 20, 'bold 22px system-ui, sans-serif', '#ffffff');
-  text(ctx, away.short, x + w - 66, y + 20, 'bold 19px system-ui, sans-serif', away.color);
+  text(ctx, home.short, x + 64, y + 20, 'bold 19px system-ui, sans-serif', home.color);
+  text(ctx, `${G.score[0]}  :  ${G.score[1]}`, x + 200, y + 20, 'bold 22px system-ui, sans-serif', '#ffffff');
   const halfLabel = G.phase === 'fulltime' ? 'FT' : G.half === 1 ? '1ST' : '2ND';
-  text(ctx, `${displayClock(G)}  ${halfLabel}`, CANVAS_W / 2, y + 20, 'bold 13px system-ui, sans-serif', '#ffd23f', 'center');
+  text(ctx, `${displayClock(G)}  ${halfLabel}`, x + 372, y + 20, 'bold 14px system-ui, sans-serif', '#ffd23f');
+  text(ctx, away.short, x + w - 64, y + 20, 'bold 19px system-ui, sans-serif', away.color);
   // Team stamina pills under the scoreboard.
   for (const [i, team] of [home, away].entries()) {
     const players = G.players.filter((p) => p.team === i);
@@ -111,7 +115,7 @@ export function drawMenu(ctx, G) {
   text(ctx, 'DIFFICULTY', 320, 462, 'bold 14px system-ui, sans-serif', '#ffd23f', 'left');
   DIFFICULTIES.forEach((d, i) => button(ctx, G, `diff-${i}`, 320 + i * 150, 478, 138, 40, d.label, { selected: sel.difficulty === i, font: 'bold 14px system-ui, sans-serif' }));
   text(ctx, 'YOUR TEAM', 320, 544, 'bold 14px system-ui, sans-serif', '#ffd23f', 'left');
-  TEAMS.slice(0, 2).forEach((t, i) => button(ctx, G, `team-${i}`, 320 + i * 150, 560, 138, 40, `${t.short} — ${t.name}`, { selected: sel.team === i, font: 'bold 14px system-ui, sans-serif' }));
+  TEAMS.slice(0, 2).forEach((t, i) => button(ctx, G, `team-${i}`, 320 + i * 150, 560, 138, 40, `${t.short} — ${t.name}`, { selected: sel.team === i, font: 'bold 13px system-ui, sans-serif' }));
 
   button(ctx, G, 'play', 830, 560, 260, 56, '▶  PLAY', { selected: true, font: 'bold 22px system-ui, sans-serif' });
 

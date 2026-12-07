@@ -239,16 +239,24 @@ function humanTick(G, p, input, dt) {
 function shoot(G, p, power) {
   const ball = G.ball;
   const goal = p.team === 0 ? { x: PITCH.x + PITCH.w, y: PITCH.y + PITCH.h / 2 } : { x: PITCH.x, y: PITCH.y + PITCH.h / 2 };
-  // Aim slightly toward the far corner, with a little spread by power.
-  const side = (p.y < PITCH.y + PITCH.h / 2 ? -1 : 1) * (GOAL_HALF - 18);
-  const aimY = goal.y + side * (0.4 + power * 0.6);
+  // Aim at the FAR corner, with a little spread by power. (Fixer 7 Des
+  // 2026: the sign was flipped — it used to aim at the NEAR corner, the
+  // very side the keeper already guards, so human shots almost never
+  // scored even at full power. The comment always said "far corner".)
+  const side = (p.y < PITCH.y + PITCH.h / 2 ? 1 : -1) * (GOAL_HALF - 18);
+  // Power costs precision: a full-power blast sprays ±30px, so some go
+  // wide or straight at the keeper — the power-vs-placement tradeoff
+  // that stops a perfect player scoring from every close-range chance.
+  // (Fixer 7 Des 2026: without it, a full-power far-corner shot scored
+  // on ~25-40% of attempts.)
+  const spread = 4 + power * 26;
+  const aimY = goal.y + side * (0.4 + power * 0.6) + (Math.random() - 0.5) * 2 * spread;
   const tired = p.stamina < STAMINA.lowLine ? 0.85 : 1;
   const speed = (520 + power * 340) * tired;
   kickBall(ball, goal.x - ball.x, aimY - ball.y, speed, PHYSICS.shootLift * (0.6 + power));
   ball.lastTouch = p.team;
   G.stats.shots[p.team]++;
-  const dGoal = dist(ball.x, ball.y, goal.x, goal.y);
-  if (dGoal < 420) G.stats.onTarget[p.team]++;
+  if (Math.abs(aimY - goal.y) < GOAL_HALF) G.stats.onTarget[p.team]++;
   p.stamina = Math.max(0, p.stamina - STAMINA.shootCost);
   if (G.audio) G.audio.kick(0.6 + power * 0.4);
 }
@@ -374,11 +382,21 @@ export function updateGame(G, input, dt) {
 
   // --- Play phase ---
   G.clock += dt;
+  // FIX (fixer 7 Des 2026): possession used to STICK to the last team
+  // that touched the ball — when the ball rolled free with no player
+  // within 34px, `owner` came back -1 and possession was never cleared,
+  // so both teams' AI believed someone "had" the ball while nobody did:
+  // nobody chased it, everyone held shape, and whole halves froze with
+  // the ball sitting untouched in a corner. A loose ball is now loose
+  // (-1) so the nearest player of each team chases it. lastTouch is
+  // intentionally left alone — throw-ins/corners still need it.
   const owner = ballOwner(G.ball, G.players);
   if (owner >= 0) {
     G.possession = owner;
     G.ball.lastTouch = owner;
     G.stats.poss[owner] += dt;
+  } else {
+    G.possession = -1;
   }
   // Ball trail for the "ball that reads at speed" criterion.
   const b = G.ball;
