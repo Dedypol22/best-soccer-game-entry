@@ -86,6 +86,31 @@ export function drawPlayers(ctx, G) {
     ctx.moveTo(p.x + p.faceX * (PLAYER_R - 2), p.y + p.faceY * (PLAYER_R - 2));
     ctx.lineTo(p.x + p.faceX * (PLAYER_R + 6), p.y + p.faceY * (PLAYER_R + 6));
     ctx.stroke();
+
+    // Match screen only: a mini stamina bar + role tag under EVERY player,
+    // so stamina and team shape read even on the small contact-sheet tiles.
+    if (G.screen === 'match' && G.phase !== 'fulltime') {
+      const bw = 30;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(p.x - bw / 2, p.y + PLAYER_R + 4, bw, 4);
+      ctx.fillStyle = p.stamina < 25 ? '#ff5a5a' : p.stamina < 55 ? '#ffd23f' : '#37d67a';
+      ctx.fillRect(p.x - bw / 2 + 1, p.y + PLAYER_R + 5, (bw - 2) * (p.stamina / 100), 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.font = 'bold 9px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(slot.role, p.x, p.y + PLAYER_R + 14);
+    }
+
+    // Pass-receiver highlight: a dashed gold ring on the player the
+    // through-ball is travelling to (cover shot).
+    if (G.passReceiver === p && G.screen === 'match') {
+      ctx.strokeStyle = '#ffd23f';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath(); ctx.arc(p.x, p.y, PLAYER_R + 10, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 
   // Ball: white with black patches, scaled up while it rises.

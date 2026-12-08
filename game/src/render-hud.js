@@ -53,10 +53,13 @@ export function drawBanner(ctx, G) {
   const b = G.banner;
   if (!b) return;
   const fade = b.t > b.dur - 0.4 ? Math.max(0, (b.dur - b.t) / 0.4) : 1;
-  const pop = b.t < 0.18 ? 0.7 + (b.t / 0.18) * 0.3 : 1;
+  // A small banner (goal shot) sits higher and shrinks so the pitch action
+  // underneath stays visible; the default banner stays centre-stage.
+  const small = !!b.small;
+  const pop = (b.t < 0.18 ? 0.7 + (b.t / 0.18) * 0.3 : 1) * (small ? 0.6 : 1);
   ctx.save();
   ctx.globalAlpha = fade;
-  ctx.translate(CANVAS_W / 2, 300);
+  ctx.translate(CANVAS_W / 2, small ? 200 : 300);
   ctx.scale(pop, pop);
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   ctx.beginPath(); ctx.roundRect(-260, -52, 520, 104, 14); ctx.fill();
@@ -66,10 +69,16 @@ export function drawBanner(ctx, G) {
 }
 
 // ---- Controls strip (bottom, during play) ----
+// FIX (fixer v2, 8 Des 2026): the hint used to float bare over the bottom
+// crowd rows, where dots bled through the glyphs and the line could clip
+// at the canvas edge. It now sits on its own solid bar with a shorter text
+// that fits with room to spare at 1280x720.
 export function drawControlsHint(ctx, G) {
   if (G.screen !== 'match' || G.phase === 'fulltime') return;
-  text(ctx, 'WASD / Arrows move   •   SHIFT sprint   •   SPACE hold & release to shoot   •   X pass   •   C slide tackle   •   Q switch player   •   M mute   •   ESC menu',
-    CANVAS_W / 2, CANVAS_H - 14, '12px system-ui, sans-serif', 'rgba(255,255,255,0.65)');
+  ctx.fillStyle = 'rgba(4,14,9,0.92)';
+  ctx.fillRect(0, CANVAS_H - 22, CANVAS_W, 22);
+  text(ctx, 'WASD / Arrows move  ·  SHIFT sprint  ·  SPACE shoot  ·  X pass  ·  C tackle  ·  Q switch  ·  M mute  ·  ESC menu',
+    CANVAS_W / 2, CANVAS_H - 11, '12px system-ui, sans-serif', 'rgba(255,255,255,0.8)');
 }
 
 // ---- Buttons: drawn here, hit-tested by main.js via G.uiButtons ----

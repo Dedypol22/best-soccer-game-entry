@@ -7,21 +7,32 @@ import { CANVAS_W, CANVAS_H, PITCH, GOAL_HALF, GOAL_DEPTH } from './config.js';
 import { makeRng } from './rng.js';
 
 const crowdRng = makeRng(20261207);
-// Precomputed crowd dots so the stands do not flicker between frames.
+// Precomputed crowd figures, seated in tiered rows so the stands read as
+// stands (not confetti): 4 rows on the top stand, 3 on the bottom stand,
+// 3 columns on each side stand. Each figure keeps a phase so a wave can
+// travel along its stand when the crowd gets excited.
 const CROWD = [];
-for (let side = 0; side < 4; side++) {
-  for (let i = 0; i < 260; i++) {
-    CROWD.push({ side, t: crowdRng.next(), c: crowdRng.pick(['#e8e8e8', '#ffd23f', '#ff7a1a', '#7ab8ff', '#ff5a5a', '#9dff8a', '#c9a0ff']) });
+const CROWD_COLORS = ['#e8e8e8', '#ffd23f', '#ff7a1a', '#7ab8ff', '#ff5a5a', '#9dff8a', '#c9a0ff'];
+function addCrowdRow(x0, y, n, dx, side) {
+  for (let i = 0; i < n; i++) {
+    CROWD.push({
+      side, x: x0 + i * dx + crowdRng.range(-2, 2), y: y + crowdRng.range(-1, 1),
+      c: crowdRng.pick(CROWD_COLORS), ph: crowdRng.next() * Math.PI * 2,
+    });
   }
 }
-
-function crowdPos(dot, w, h) {
-  const m = 14; // stand margin
-  if (dot.side === 0) return { x: m + dot.t * (w - 2 * m), y: 16 + (dot.t * 997 % 1) * 34 };
-  if (dot.side === 1) return { x: m + dot.t * (w - 2 * m), y: h - 50 + (dot.t * 613 % 1) * 34 };
-  if (dot.side === 2) return { x: 12 + (dot.t * 331 % 1) * 40, y: 60 + dot.t * (h - 120) };
-  return { x: w - 52 + (dot.t * 557 % 1) * 40, y: 60 + dot.t * (h - 120) };
+function addCrowdCol(x, y0, y1, dy, side) {
+  for (let y = y0; y <= y1; y += dy) {
+    CROWD.push({
+      side, x: x + crowdRng.range(-2, 2), y: y + crowdRng.range(-1, 1),
+      c: crowdRng.pick(CROWD_COLORS), ph: crowdRng.next() * Math.PI * 2,
+    });
+  }
 }
+for (const y of [10, 22, 34, 46]) addCrowdRow(16, y, 124, 10, 0); // top stand
+for (const y of [668, 680, 692]) addCrowdRow(16, y, 124, 10, 1); // bottom stand
+for (const x of [16, 28, 40]) addCrowdCol(x, 66, 650, 10, 2); // left stand
+for (const x of [1240, 1252, 1264]) addCrowdCol(x, 66, 650, 10, 3); // right stand
 
 export function drawPitch(ctx, G, time) {
   // Night stadium backdrop.
@@ -43,12 +54,15 @@ export function drawPitch(ctx, G, time) {
   ctx.fillRect(0, 56, 56, CANVAS_H - 112);
   ctx.fillRect(CANVAS_W - 56, 56, 56, CANVAS_H - 112);
 
-  // Crowd dots, jumping in a wave when excitement is high.
+  // Crowd figures, seated in rows; a wave travels along the stand when
+  // excitement is high (a goal sends the whole stand jumping).
   for (const dot of CROWD) {
-    const p = crowdPos(dot, CANVAS_W, CANVAS_H);
-    const wave = G.crowd > 0.15 ? Math.sin(time * 9 + p.x * 0.05 + p.y * 0.08) * 6 * G.crowd : 0;
+    const wave = G.crowd > 0.15
+      ? Math.sin(time * 7 - dot.x * 0.045 - dot.y * 0.03 + dot.ph * 0.15) * 6 * G.crowd
+      : 0;
     ctx.fillStyle = dot.c;
-    ctx.fillRect(p.x, p.y + wave, 4, 4);
+    if (dot.side <= 1) ctx.fillRect(dot.x, dot.y + wave, 5, 6);
+    else ctx.fillRect(dot.x + wave, dot.y, 5, 6);
   }
 
   // Grass with mowing stripes.
